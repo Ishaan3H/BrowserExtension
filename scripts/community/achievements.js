@@ -14,6 +14,21 @@
  */
 
 /**
+ * @typedef {object} SchemaAchievement
+ * @property {string} api_name
+ * @property {number} internal_key
+ * @property {number} [min_progress]
+ * @property {number} [max_progress]
+ */
+
+/**
+ * @typedef {object} UserAchievement
+ * @property {boolean} [unlocked]
+ * @property {number} [unlock_time]
+ * @property {number} [progress]
+ */
+
+/**
  * @typedef {object} PlayerAchievement
  * @property {string|null} unlock
  * @property {string|null} unlockCompare
@@ -312,7 +327,8 @@ async function InitAchievements( items, isPersonal )
 
 		for( const [ id, achievement ] of response.response.achievements.entries() )
 		{
-			const user = pageData.userAchievements[ pageData.internalKeys.get( achievement.internal_name ) ];
+			const schema = pageData.schemaAchievements.get( achievement.internal_name );
+			const user = pageData.userAchievements[ schema?.internal_key ];
 			// Steam sends unlock_time 1 for unlocks from before it tracked dates, that is not a real date
 			const unlockTimestamp = user?.unlocked && user.unlock_time > 1 ? user.unlock_time * 1000 : 0;
 			let unlock = null;
@@ -326,9 +342,8 @@ async function InitAchievements( items, isPersonal )
 			AddAchievementData( id, null, achievement, {
 				unlock,
 				unlockCompare: null,
-				progressText: null,
 				progressTextCompare: null,
-				progressWidth: null,
+				...GetAchievementProgress( schema, user ),
 				unlockTimestamp,
 			} );
 		}
@@ -1253,8 +1268,8 @@ function WaitForNativeList()
  * @property {ApplicationConfig} config
  * @property {boolean} hasNativeSets
  * @property {string} capsuleUrl
- * @property {Map<string, number>} internalKeys - achievement api name to Steam's internal key
- * @property {Record<number, {unlocked: boolean, unlock_time?: number}>} userAchievements
+ * @property {Map<string, SchemaAchievement>} schemaAchievements - by achievement api name
+ * @property {Record<number, UserAchievement>} userAchievements - by Steam's internal key
  */
 
 /**
@@ -1290,14 +1305,14 @@ async function LoadPageData( appid )
 	/** @type {ApplicationConfig} */
 	const config = { ...ssr.Config };
 
-	/** @type {Map<string, number>} */
-	const internalKeys = new Map();
+	/** @type {Map<string, SchemaAchievement>} */
+	const schemaAchievements = new Map();
 
 	for( const group of schema.groups )
 	{
 		for( const achievement of group.achievements )
 		{
-			internalKeys.set( achievement.api_name, achievement.internal_key );
+			schemaAchievements.set( achievement.api_name, achievement );
 		}
 	}
 
@@ -1315,8 +1330,31 @@ async function LoadPageData( appid )
 		config,
 		capsuleUrl,
 		hasNativeSets: schema.groups.some( ( /** @type {any} */ g ) => g.id !== 0 && g.achievements.length > 0 ),
-		internalKeys,
+		schemaAchievements,
 		userAchievements: find( 'user_achievements' )?.achievements || {},
+	};
+}
+
+const progressFormatter = new Intl.NumberFormat( GetLanguage() );
+
+/**
+ * Same rules as Steam's own list: only achievements with a progress range have a bar,
+ * and only for players that Steam has data for
+ * @param {SchemaAchievement|undefined} schema
+ * @param {UserAchievement|undefined} user
+ */
+function GetAchievementProgress( schema, user )
+{
+	if( !user || user.unlocked || schema?.max_progress === undefined || schema.max_progress === schema.min_progress )
+	{
+		return { progressText: null, progressWidth: null };
+	}
+
+	const progress = user.progress ?? schema.min_progress ?? 0;
+
+	return {
+		progressText: `${progressFormatter.format( progress )} / ${progressFormatter.format( schema.max_progress )}`,
+		progressWidth: `${progress / schema.max_progress * 100}%`,
 	};
 }
 
